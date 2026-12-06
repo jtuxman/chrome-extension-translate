@@ -41,19 +41,53 @@ chrome.runtime.onConnect.addListener((puerto) => {
   });
 });
 
-// Abrir el panel lateral al hacer clic en el icono de la extensión.
-function abrirPanelAlClic() {
-  if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
+// El clic en el icono abre el panel (lo hace Chrome en ese mismo gesto).
+// El panel solo está habilitado en la pestaña activa: al cambiar, se cierra.
+let pestanaDelPanel = null;
+
+function configurarPanelPorPestana() {
+  if (!chrome.sidePanel) return;
+  if (chrome.sidePanel.setPanelBehavior) {
     chrome.sidePanel
       .setPanelBehavior({ openPanelOnActionClick: true })
       .catch((err) => console.warn("No se pudo configurar el panel:", err));
   }
+  chrome.sidePanel
+    .setOptions({ enabled: false })
+    .catch((err) => console.warn("No se pudo desactivar el panel global:", err));
+  chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
+    if (tabs && tabs[0] && tabs[0].id != null) activarPanelEn(tabs[0].id);
+  });
 }
 
-abrirPanelAlClic();
+function activarPanelEn(tabId) {
+  if (!chrome.sidePanel || tabId == null) return;
+  const anterior = pestanaDelPanel;
+  pestanaDelPanel = tabId;
+  const dejarAtras =
+    anterior != null && anterior !== tabId
+      ? chrome.sidePanel.setOptions({ tabId: anterior, enabled: false })
+      : Promise.resolve();
+  dejarAtras
+    .catch(() => {})
+    .then(() =>
+      chrome.sidePanel.setOptions({
+        tabId,
+        path: "sidepanel.html",
+        enabled: true,
+      })
+    )
+    .catch((err) => console.warn("No se pudo preparar el panel de esta pestaña:", err));
+}
+
+configurarPanelPorPestana();
+
+chrome.tabs.onActivated.addListener((info) => {
+  activarPanelEn(info.tabId);
+});
 
 chrome.runtime.onInstalled.addListener((detalle) => {
-  abrirPanelAlClic();
+  configurarPanelPorPestana();
   configurarRedireccionPdf();
   sincronizarIcono();
   sincronizarDrive().catch((error) => console.warn("Drive:", error));
@@ -63,6 +97,7 @@ chrome.runtime.onInstalled.addListener((detalle) => {
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  configurarPanelPorPestana();
   configurarRedireccionPdf();
   sincronizarIcono();
 });
