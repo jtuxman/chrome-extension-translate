@@ -200,6 +200,108 @@ async function configurarRedireccionPdf() {
   }
 }
 
+// Excepción de un solo uso: deja pasar la dirección exacta del PDF para que
+// la abra el lector del navegador, y luego vuelve a redirigir los demás.
+const REGLA_PDF_NATIVO = 100;
+
+function filtroUrlExacta(url) {
+  const sinFragmento = String(url).split("#")[0];
+  return "|" + sinFragmento.replace(/[\\|^*]/g, "\\$&") + "|";
+}
+
+function esVisorPropio(url) {
+  return typeof url === "string" && url.indexOf(chrome.runtime.getURL("visor.html")) === 0;
+}
+
+function abrioLectorNativo(url) {
+  return !!url && url !== "about:blank" && !esVisorPropio(url);
+}
+
+function esperarCargaDePestana(tabId, ms) {
+  return new Promise((resolve) => {
+    let listo = false;
+    const acabar = (url) => {
+      if (listo) return;
+      listo = true;
+      clearTimeout(reloj);
+      chrome.tabs.onUpdated.removeListener(alCambiar);
+      chrome.tabs.onRemoved.removeListener(alCerrar);
+      resolve(url || "");
+    };
+    const alCambiar = (id, info) => {
+      if (id !== tabId || info.status !== "complete") return;
+      chrome.tabs.get(tabId).then((tab) => acabar(tab && tab.url)).catch(() => acabar(""));
+    };
+    const alCerrar = (id) => {
+      if (id === tabId) acabar("");
+    };
+    const reloj = setTimeout(() => {
+      chrome.tabs.get(tabId).then((tab) => acabar(tab && tab.url)).catch(() => acabar(""));
+    }, ms);
+    chrome.tabs.onUpdated.addListener(alCambiar);
+    chrome.tabs.onRemoved.addListener(alCerrar);
+  });
+}
+
+async function permitirPdfNativo(url) {
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [REGLA_PDF_NATIVO],
+    addRules: [
+      {
+        id: REGLA_PDF_NATIVO,
+        priority: 2,
+        action: { type: "allow" },
+        condition: {
+          urlFilter: filtroUrlExacta(url),
+          resourceTypes: ["main_frame"],
+        },
+      },
+    ],
+  });
+}
+
+async function retirarPermisoPdfNativo() {
+  if (!chrome.declarativeNetRequest) return;
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [REGLA_PDF_NATIVO],
+  });
+}
+
+async function abrirPdfNativo(url) {
+  if (!url) return { ok: false, error: "No hay un PDF para abrir." };
+  if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.updateSessionRules) {
+    return { ok: false, error: "El navegador no permite saltar el visor propio." };
+  }
+
+  await permitirPdfNativo(url);
+  let tab;
+  let destino = "";
+  try {
+    tab = await chrome.tabs.create({ url, active: true });
+    destino = await esperarCargaDePestana(tab.id, 12000);
+    if (abrioLectorNativo(destino)) return { ok: true };
+  } finally {
+    await retirarPermisoPdfNativo().catch(() => {});
+  }
+
+  if (!tab || tab.id == null || !destino) {
+    return { ok: false, error: "No se pudo abrir la pestaña." };
+  }
+
+  // La excepción no alcanzó (pasa con PDF cuya dirección no termina en .pdf).
+  // Se quitan un momento las redirecciones y se vuelve a cargar esa pestaña.
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: [REGLA_PDF_HTTP, REGLA_PDF_FILE, REGLA_PDF_TIPO],
+  });
+  try {
+    await chrome.tabs.update(tab.id, { url });
+    await esperarCargaDePestana(tab.id, 12000);
+  } finally {
+    await configurarRedireccionPdf();
+  }
+  return { ok: true };
+}
+
 function esPaginaNormal(url) {
   return /^https?:/i.test(url || "") || /^file:/i.test(url || "");
 }
@@ -286,6 +388,13 @@ chrome.runtime.onMessage.addListener((mensaje, sender, sendResponse) => {
     reintentarDetalle(mensaje.clave)
       .then((resultado) => sendResponse(resultado))
       .catch((error) => sendResponse({ ok: false, error: String(error) }));
+    return true;
+  }
+
+  if (mensaje && mensaje.tipo === "abrir-pdf-nativo") {
+    abrirPdfNativo(mensaje.url)
+      .then((resultado) => sendResponse(resultado))
+      .catch((error) => sendResponse({ ok: false, error: String(error.message || error) }));
     return true;
   }
 

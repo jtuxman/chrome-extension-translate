@@ -28,17 +28,19 @@ body {
 }
 
 .titulo {
+  flex: 1;
+  min-width: 0;
   font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 55vw;
 }
 
 .controles {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
 }
 
@@ -88,6 +90,7 @@ body {
   color: #a6c8ff;
   font-size: 13px;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .abrir:hover {

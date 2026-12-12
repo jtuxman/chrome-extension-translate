@@ -50,6 +50,7 @@ async function iniciar() {
   tituloEl.title = archivo;
   document.title = nombre;
   abrirEl.href = archivo;
+  prepararLectorNativo(archivo);
 
   try {
     // withCredentials envía las cookies de sesión: necesario para PDFs que
@@ -178,6 +179,36 @@ function cambiarZoom(delta) {
   if (nueva === escala) return;
   escala = nueva;
   if (pdfActual) construir();
+}
+
+// El visor propio se queda con las direcciones .pdf. Este enlace pide al
+// servicio que deje pasar solo este archivo, para que lo abra el lector de
+// PDF del navegador.
+function prepararLectorNativo(archivo) {
+  const enlace = document.getElementById("nativo");
+  if (!enlace || enlace.dataset.listo === "1") return;
+  enlace.dataset.listo = "1";
+  enlace.addEventListener("click", async (evento) => {
+    evento.preventDefault();
+    if (enlace.dataset.abriendo === "1") return;
+    enlace.dataset.abriendo = "1";
+    const texto = enlace.textContent;
+    enlace.textContent = "Abriendo…";
+    try {
+      const respuesta = await chrome.runtime.sendMessage({
+        tipo: "abrir-pdf-nativo",
+        url: archivo,
+      });
+      if (!respuesta || !respuesta.ok) enlace.textContent = "No se pudo abrir";
+    } catch (error) {
+      enlace.textContent = "No se pudo abrir";
+    } finally {
+      delete enlace.dataset.abriendo;
+      setTimeout(() => {
+        enlace.textContent = texto;
+      }, 1600);
+    }
+  });
 }
 
 document.getElementById("mas").addEventListener("click", () => cambiarZoom(0.2));
